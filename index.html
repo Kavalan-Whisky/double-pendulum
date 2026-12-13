@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雙擺混沌實驗室 — Double Pendulum Chaos</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--ink:#e6edf3;--muted:#9aa7b4;--acc:#f0883e;--acc2:#58a6ff;--line:#2a323d}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header,main,footer{max-width:1060px;margin:0 auto;padding:16px}
+h1{font-size:1.6rem;margin:.2em 0}.sub{color:var(--muted);margin:.2em 0 1em}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:860px){.grid{grid-template-columns:1.6fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#0a0e14;border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button{background:#21262d;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:.95rem;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--acc);outline:none}
+button.primary{background:var(--acc);color:#1a1206;font-weight:700;border-color:transparent}
+label{display:block;font-size:.9rem;color:var(--muted);margin:10px 0 2px}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.stat{background:#0a0e14;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:.78rem;color:var(--muted)}.stat .v{font-size:1.05rem;font-variant-numeric:tabular-nums}
+.note{font-size:.86rem;color:var(--muted)}footer{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line)}
+code{color:var(--acc2)}
+</style>
+</head>
+<body>
+<header>
+<h1>🌀 雙擺混沌實驗室</h1>
+<p class="sub">多組雙擺只差 0.0001° 的初始角度，幾秒後便分道揚鑣——這就是對初始條件的敏感依賴。運動方程式以 RK4（四階 Runge–Kutta）即時積分，不是預錄動畫。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card" aria-label="模擬畫面">
+<canvas id="board" width="720" height="560" role="img" aria-label="多組雙擺運動軌跡畫布"></canvas>
+<div class="row">
+<button id="btnPlay" class="primary" type="button">⏸ 暫停</button>
+<button id="btnReset" type="button">↺ 重置</button>
+<button id="btnKick" type="button">👟 隨機踢一腳</button>
+</div>
+<div class="row" role="group" aria-label="預設情境">
+<button type="button" data-preset="chaos">🌪 強混沌</button>
+<button type="button" data-preset="gentle">🍃 小角度近週期</button>
+<button type="button" data-preset="flip">🤸 連續翻轉</button>
+<button type="button" data-preset="moon">🌙 月球重力</button>
+<button type="button" data-preset="damped">🍯 有阻尼</button>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">模擬時間 t</div><div class="v" id="stTime">0.0 s</div></div>
+<div class="stat"><div class="k">總能量 E（第 1 組）</div><div class="v" id="stEnergy">—</div></div>
+<div class="stat"><div class="k">能量漂移 ΔE/E₀</div><div class="v" id="stDrift">—</div></div>
+<div class="stat"><div class="k">最大擺角分離（組間）</div><div class="v" id="stSpread">—</div></div>
+<div class="stat"><div class="k">Lyapunov 指數 λ（數值估計）</div><div class="v" id="stLyap">計算中…</div></div>
+<div class="stat"><div class="k">可預測時限 ≈ 1/λ</div><div class="v" id="stHorizon">—</div></div>
+</div>
+<p class="note">λ 以 Benettin 方法估計：同時積分一條相距 10⁻⁸ 的影子軌跡，每 0.5 s 重新正規化分離向量，累計 log 增長率。它是<strong>有限時間數值估計</strong>，不是解析值；小角度近週期運動的 λ 應接近 0。</p>
+</section>
+<section class="card" aria-label="控制面板">
+<h2 style="margin-top:0">參數</h2>
+<label for="rngTh1">初始角 θ₁ <b id="valTh1"></b></label>
+<input id="rngTh1" type="range" min="-180" max="180" step="1" value="120">
+<label for="rngTh2">初始角 θ₂ <b id="valTh2"></b></label>
+<input id="rngTh2" type="range" min="-180" max="180" step="1" value="-10">
+<label for="rngCount">同時顯示的雙擺組數 <b id="valCount"></b></label>
+<input id="rngCount" type="range" min="1" max="24" step="1" value="12">
+<label for="rngDelta">組間初始角差 Δθ（log₁₀ 度） <b id="valDelta"></b></label>
+<input id="rngDelta" type="range" min="-6" max="-1" step="0.5" value="-4">
+<label for="rngL1">第一節長度 L₁ <b id="valL1"></b></label>
+<input id="rngL1" type="range" min="0.3" max="1.6" step="0.05" value="1">
+<label for="rngL2">第二節長度 L₂ <b id="valL2"></b></label>
+<input id="rngL2" type="range" min="0.3" max="1.6" step="0.05" value="1">
+<label for="rngM1">第一質量 m₁ <b id="valM1"></b></label>
+<input id="rngM1" type="range" min="0.2" max="3" step="0.1" value="1">
+<label for="rngM2">第二質量 m₂ <b id="valM2"></b></label>
+<input id="rngM2" type="range" min="0.2" max="3" step="0.1" value="1">
+<label for="rngG">重力 g <b id="valG"></b></label>
+<input id="rngG" type="range" min="0.5" max="25" step="0.1" value="9.81">
+<label for="rngDamp">阻尼係數 c（近似線性阻尼） <b id="valDamp"></b></label>
+<input id="rngDamp" type="range" min="0" max="0.3" step="0.01" value="0">
+<label for="rngSpeed">播放速度 <b id="valSpeed"></b></label>
+<input id="rngSpeed" type="range" min="0.1" max="3" step="0.1" value="1">
+<label for="rngTrail">軌跡長度（點） <b id="valTrail"></b></label>
+<input id="rngTrail" type="range" min="0" max="600" step="20" value="260">
+<p class="note">改初始角／組數／Δθ 會自動重置；改長度、質量、重力、阻尼即時生效（能量基準同步重算）。阻尼以角加速度減去 <code>c·ω</code> 近似，非真實空氣阻力模型。</p>
+<h3>方程式</h3>
+<p class="note">狀態 <code>[θ₁, ω₁, θ₂, ω₂]</code>，標準雙擺 Lagrange 方程式（點質量、無質量剛桿），固定步長 <code>dt = 1/480 s</code> RK4 積分。無阻尼時能量應近守恆——上方 ΔE/E₀ 就是積分品質的即時檢驗。</p>
+</section>
+</div>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為教育用途的物理模擬。模型假設點質量、無質量剛性桿與理想支點；阻尼為近似線性模型；Lyapunov 指數為有限時間數值估計，會隨積分時長與參數變動，不應視為精確常數。數值積分存在截斷誤差，長時間軌跡僅具統計／定性意義。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- core math (pure, testable) ---------- */
+var DEFAULT_PARAMS={L1:1,L2:1,m1:1,m2:1,g:9.81,damping:0};
+var DT=1/480;
+function derivs(s,p){
+  var th1=s[0],w1=s[1],th2=s[2],w2=s[3];
+  var d=th1-th2,sd=Math.sin(d),cd=Math.cos(d);
+  var den=2*p.m1+p.m2-p.m2*Math.cos(2*d);
+  var a1=(-p.g*(2*p.m1+p.m2)*Math.sin(th1)-p.m2*p.g*Math.sin(th1-2*th2)
+        -2*sd*p.m2*(w2*w2*p.L2+w1*w1*p.L1*cd))/(p.L1*den);
+  var a2=(2*sd*(w1*w1*p.L1*(p.m1+p.m2)+p.g*(p.m1+p.m2)*Math.cos(th1)
+        +w2*w2*p.L2*p.m2*cd))/(p.L2*den);
+  var c=p.damping||0;
+  return [w1,a1-c*w1,w2,a2-c*w2];
+}
+function rk4Step(s,p,dt){
+  var k1=derivs(s,p),i,s2=[],s3=[],s4=[];
+  for(i=0;i<4;i++)s2[i]=s[i]+0.5*dt*k1[i];
+  var k2=derivs(s2,p);
+  for(i=0;i<4;i++)s3[i]=s[i]+0.5*dt*k2[i];
+  var k3=derivs(s3,p);
+  for(i=0;i<4;i++)s4[i]=s[i]+dt*k3[i];
+  var k4=derivs(s4,p),out=[];
+  for(i=0;i<4;i++)out[i]=s[i]+dt/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]);
+  return out;
+}
+function positions(s,p){
+  var x1=p.L1*Math.sin(s[0]),y1=-p.L1*Math.cos(s[0]);
+  return {x1:x1,y1:y1,x2:x1+p.L2*Math.sin(s[2]),y2:y1-p.L2*Math.cos(s[2])};
+}
+function energy(s,p){
+  var w1=s[1],w2=s[3],d=s[0]-s[2];
+  var ke=0.5*p.m1*Math.pow(p.L1*w1,2)
+       +0.5*p.m2*(Math.pow(p.L1*w1,2)+Math.pow(p.L2*w2,2)
+       +2*p.L1*p.L2*w1*w2*Math.cos(d));
+  var pe=-(p.m1+p.m2)*p.g*p.L1*Math.cos(s[0])-p.m2*p.g*p.L2*Math.cos(s[2]);
+  return ke+pe;
+}
+function simulate(s0,p,seconds,dt){
+  dt=dt||DT;var s=s0.slice(),n=Math.round(seconds/dt);
+  for(var i=0;i<n;i++)s=rk4Step(s,p,dt);
+  return s;
+}
+/* Benettin largest-Lyapunov estimate: shadow trajectory, periodic renormalisation. */
+function lyapunovEstimate(s0,p,opts){
+  opts=opts||{};
+  var total=opts.seconds||60,tau=opts.tau||0.5,dt=opts.dt||1/240,d0=opts.d0||1e-8;
+  var s=s0.slice(),sh=s0.slice();sh[0]+=d0;
+  var stepsPerTau=Math.round(tau/dt),intervals=Math.floor(total/tau);
+  var sum=0,i,j;
+  for(i=0;i<intervals;i++){
+    for(j=0;j<stepsPerTau;j++){s=rk4Step(s,p,dt);sh=rk4Step(sh,p,dt);}
+    var dist=0;for(j=0;j<4;j++){var dd=sh[j]-s[j];dist+=dd*dd;}
+    dist=Math.sqrt(dist);
+    if(!(dist>0)||!isFinite(dist))return NaN;
+    sum+=Math.log(dist/d0);
+    var f=d0/dist;
+    for(j=0;j<4;j++)sh[j]=s[j]+(sh[j]-s[j])*f;
+  }
+  return sum/(intervals*tau);
+}
+function angularSpread(states){
+  if(states.length<2)return 0;
+  var max=0;
+  for(var i=1;i<states.length;i++){
+    var d=Math.abs(states[i][0]-states[0][0])+Math.abs(states[i][2]-states[0][2]);
+    if(d>max)max=d;
+  }
+  return max;
+}
+var PRESETS={
+  chaos:{th1:120,th2:-10,count:12,deltaLog:-4,L1:1,L2:1,m1:1,m2:1,g:9.81,damping:0},
+  gentle:{th1:18,th2:12,count:8,deltaLog:-3,L1:1,L2:1,m1:1,m2:1,g:9.81,damping:0},
+  flip:{th1:170,th2:170,count:10,deltaLog:-4,L1:1,L2:0.8,m1:1,m2:1.4,g:9.81,damping:0},
+  moon:{th1:125,th2:40,count:12,deltaLog:-4,L1:1,L2:1,m1:1,m2:1,g:1.62,damping:0},
+  damped:{th1:140,th2:-60,count:10,deltaLog:-3,L1:1,L2:1,m1:1,m2:1,g:9.81,damping:0.08}
+};
+var COLORS=["#f0883e","#58a6ff","#3fb950","#f778ba","#d2a8ff","#ffa657","#79c0ff","#56d364","#ff7b72","#e3b341","#a5d6ff","#7ee787","#ffb8d1","#c9a7eb","#ffd8a8","#9ecbff","#8ce99a","#ffa8a8","#ffe066","#b197fc","#63e6be","#f783ac","#74c0fc","#d3f9d8"];
+
+/* ---------- UI state ---------- */
+var state={params:Object.assign({},DEFAULT_PARAMS),th1:120,th2:-10,count:12,deltaLog:-4,
+  speed:1,trail:260,playing:true,time:0,states:[],trails:[],e0:0,lyap:null};
+function baseState(){return [state.th1*Math.PI/180,0,state.th2*Math.PI/180,0];}
+function reset(){
+  var d=Math.pow(10,state.deltaLog)*Math.PI/180;
+  state.states=[];state.trails=[];state.time=0;
+  for(var i=0;i<state.count;i++){
+    var s=baseState();s[0]+=i*d;
+    state.states.push(s);state.trails.push([]);
+  }
+  state.e0=energy(state.states[0],state.params);
+  state.lyap=null;updateLyapSoon();
+}
+function stepOnce(dt){
+  dt=dt||DT;
+  for(var i=0;i<state.states.length;i++)state.states[i]=rk4Step(state.states[i],state.params,dt);
+  state.time+=dt;
+  return state.states;
+}
+var lyapTimer=null;
+function updateLyapSoon(){
+  var el=document.getElementById("stLyap");if(el)el.textContent="計算中…";
+  if(typeof setTimeout==="undefined")return;
+  if(lyapTimer)clearTimeout(lyapTimer);
+  lyapTimer=setTimeout(function(){
+    state.lyap=lyapunovEstimate(baseState(),state.params,{seconds:40});
+    renderStats();
+  },30);
+}
+function applyPreset(name){
+  var pr=PRESETS[name];if(!pr)throw new Error("unknown preset: "+name);
+  state.th1=pr.th1;state.th2=pr.th2;state.count=pr.count;state.deltaLog=pr.deltaLog;
+  state.params={L1:pr.L1,L2:pr.L2,m1:pr.m1,m2:pr.m2,g:pr.g,damping:pr.damping};
+  syncControls();reset();draw();
+  return pr;
+}
+
+/* ---------- DOM ---------- */
+var $=function(id){return document.getElementById(id);};
+var canvas=$("board"),ctx=null;
+try{ctx=canvas&&canvas.getContext?canvas.getContext("2d"):null;}catch(e){ctx=null;}
+function fmt(x,n){return isFinite(x)?x.toFixed(n==null?2:n):"—";}
+function syncControls(){
+  var map={rngTh1:state.th1,rngTh2:state.th2,rngCount:state.count,rngDelta:state.deltaLog,
+    rngL1:state.params.L1,rngL2:state.params.L2,rngM1:state.params.m1,rngM2:state.params.m2,
+    rngG:state.params.g,rngDamp:state.params.damping,rngSpeed:state.speed,rngTrail:state.trail};
+  for(var id in map){var el=$(id);if(el)el.value=map[id];}
+  syncLabels();
+}
+function syncLabels(){
+  var set=function(id,t){var e=$(id);if(e)e.textContent=t;};
+  set("valTh1",state.th1+"°");set("valTh2",state.th2+"°");
+  set("valCount",state.count+" 組");
+  set("valDelta","10^"+state.deltaLog+"°");
+  set("valL1",fmt(state.params.L1)+" m");set("valL2",fmt(state.params.L2)+" m");
+  set("valM1",fmt(state.params.m1,1)+" kg");set("valM2",fmt(state.params.m2,1)+" kg");
+  set("valG",fmt(state.params.g)+" m/s²");set("valDamp",fmt(state.params.damping));
+  set("valSpeed","×"+fmt(state.speed,1));set("valTrail",state.trail+" 點");
+}
+function renderStats(){
+  var set=function(id,t){var e=$(id);if(e)e.textContent=t;};
+  set("stTime",fmt(state.time,1)+" s");
+  if(state.states.length){
+    var e=energy(state.states[0],state.params);
+    set("stEnergy",fmt(e,3)+" J");
+    set("stDrift",state.e0!==0?((e-state.e0)/Math.abs(state.e0)*100).toExponential(2)+" %":"—");
+    set("stSpread",fmt(angularSpread(state.states)*180/Math.PI,4)+"°");
+  }
+  if(state.lyap==null){set("stLyap","計算中…");set("stHorizon","—");}
+  else{
+    set("stLyap","λ ≈ "+fmt(state.lyap,3)+" /s（估計）");
+    set("stHorizon",state.lyap>0.02?"≈ "+fmt(1/state.lyap,1)+" s":"很長（近週期）");
+  }
+}
+function draw(){
+  if(!ctx)return;
+  var W=canvas.width,H=canvas.height,cx=W/2,cy=H*0.42;
+  var scale=Math.min(W,H)*0.42/(state.params.L1+state.params.L2);
+  ctx.fillStyle="#0a0e14";ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle="#2a323d";ctx.beginPath();ctx.moveTo(cx-40,cy);ctx.lineTo(cx+40,cy);ctx.stroke();
+  var i,j;
+  for(i=0;i<state.states.length;i++){
+    var col=COLORS[i%COLORS.length],tr=state.trails[i];
+    if(tr.length>1){
+      ctx.strokeStyle=col;ctx.globalAlpha=0.55;ctx.lineWidth=1.4;ctx.beginPath();
+      for(j=0;j<tr.length;j++){
+        var px=cx+tr[j].x*scale,py=cy-tr[j].y*scale;
+        if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+      }
+      ctx.stroke();ctx.globalAlpha=1;
+    }
+    var pos=positions(state.states[i],state.params);
+    ctx.strokeStyle=col;ctx.lineWidth=i===0?2.4:1.2;ctx.globalAlpha=i===0?1:0.75;
+    ctx.beginPath();ctx.moveTo(cx,cy);
+    ctx.lineTo(cx+pos.x1*scale,cy-pos.y1*scale);
+    ctx.lineTo(cx+pos.x2*scale,cy-pos.y2*scale);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();
+    ctx.arc(cx+pos.x2*scale,cy-pos.y2*scale,i===0?6:4,0,6.2832);ctx.fill();
+    ctx.globalAlpha=1;
+  }
+  ctx.fillStyle="#e6edf3";ctx.beginPath();ctx.arc(cx,cy,4,0,6.2832);ctx.fill();
+}
+var lastTs=null,acc=0;
+function frame(ts){
+  if(lastTs==null)lastTs=ts;
+  var elapsed=Math.min(0.05,(ts-lastTs)/1000);lastTs=ts;
+  if(state.playing){
+    acc+=elapsed*state.speed;
+    var steps=0;
+    while(acc>=DT&&steps<400){stepOnce(DT);acc-=DT;steps++;}
+    for(var i=0;i<state.states.length;i++){
+      var pos=positions(state.states[i],state.params);
+      state.trails[i].push({x:pos.x2,y:pos.y2});
+      while(state.trails[i].length>state.trail)state.trails[i].shift();
+    }
+    draw();renderStats();
+  }
+  if(typeof requestAnimationFrame!=="undefined")requestAnimationFrame(frame);
+}
+function bind(id,fn){var el=$(id);if(el)el.addEventListener("input",function(){fn(parseFloat(el.value));syncLabels();});}
+bind("rngTh1",function(v){state.th1=v;reset();draw();});
+bind("rngTh2",function(v){state.th2=v;reset();draw();});
+bind("rngCount",function(v){state.count=Math.round(v);reset();draw();});
+bind("rngDelta",function(v){state.deltaLog=v;reset();draw();});
+bind("rngL1",function(v){state.params.L1=v;state.e0=energy(state.states[0],state.params);draw();});
+bind("rngL2",function(v){state.params.L2=v;state.e0=energy(state.states[0],state.params);draw();});
+bind("rngM1",function(v){state.params.m1=v;state.e0=energy(state.states[0],state.params);});
+bind("rngM2",function(v){state.params.m2=v;state.e0=energy(state.states[0],state.params);});
+bind("rngG",function(v){state.params.g=v;state.e0=energy(state.states[0],state.params);updateLyapSoon();});
+bind("rngDamp",function(v){state.params.damping=v;state.e0=energy(state.states[0],state.params);});
+bind("rngSpeed",function(v){state.speed=v;});
+bind("rngTrail",function(v){state.trail=Math.round(v);});
+var btnPlay=$("btnPlay");
+if(btnPlay)btnPlay.addEventListener("click",function(){
+  state.playing=!state.playing;
+  btnPlay.textContent=state.playing?"⏸ 暫停":"▶ 播放";
+});
+var btnReset=$("btnReset");
+if(btnReset)btnReset.addEventListener("click",function(){reset();draw();renderStats();});
+var btnKick=$("btnKick");
+if(btnKick)btnKick.addEventListener("click",function(){
+  for(var i=0;i<state.states.length;i++){state.states[i][1]+=(Math.random()-0.5)*2;state.states[i][3]+=(Math.random()-0.5)*2;}
+  state.e0=energy(state.states[0],state.params);
+});
+Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"),function(b){
+  b.addEventListener("click",function(){applyPreset(b.getAttribute("data-preset"));renderStats();});
+});
+syncControls();reset();draw();renderStats();
+if(typeof requestAnimationFrame!=="undefined")requestAnimationFrame(frame);
+
+window.__app={DEFAULT_PARAMS:DEFAULT_PARAMS,DT:DT,PRESETS:PRESETS,derivs:derivs,rk4Step:rk4Step,
+  positions:positions,energy:energy,simulate:simulate,lyapunovEstimate:lyapunovEstimate,
+  angularSpread:angularSpread,state:state,reset:reset,stepOnce:stepOnce,applyPreset:applyPreset,
+  baseState:baseState};
+</script>
+</body>
+</html>
